@@ -94,3 +94,130 @@ our_df["gross_margin"] = (
 
 print("\nMZ-TECHEQUIP PROFITABILITY ANALYSIS")
 print(our_df)
+
+# Find the cheapest competitor price for each product
+cheapest_prices = (
+    df.groupby("product_name")["price"]
+    .min()
+    .reset_index()
+)
+
+# Rename the price column for clarity
+cheapest_prices = cheapest_prices.rename(
+    columns={"price": "cheapest_competitor_price"}
+)
+
+# Combine our prices with competitor prices
+price_comparison = pd.merge(
+    our_df,
+    cheapest_prices,
+    on="product_name",
+    how="inner"
+)
+
+print("\nMZ-TECHEQUIP VS COMPETITOR PRICING")
+print(price_comparison)
+
+# Calculate price difference
+price_comparison["price_difference"] = (
+    price_comparison["selling_price"]
+    - price_comparison["cheapest_competitor_price"]
+)
+
+# Identify our market price position
+price_comparison["price_position"] = price_comparison[
+    "price_difference"
+].apply(
+    lambda x: "More Expensive" if x > 0
+    else "Cheaper" if x < 0
+    else "Same Price"
+)
+
+print("\nPRICE POSITIONING ANALYSIS")
+
+print(
+    price_comparison[
+        [
+            "product_name",
+            "selling_price",
+            "cheapest_competitor_price",
+            "price_difference",
+            "price_position"
+        ]
+    ]
+) 
+
+# Calculate percentage price difference
+price_comparison["price_difference_pct"] = (
+    price_comparison["price_difference"]
+    / price_comparison["cheapest_competitor_price"]
+) * 100
+
+print("\nPRICE POSITIONING WITH PERCENTAGE")
+
+print(
+    price_comparison[
+        [
+            "product_name",
+            "price_difference",
+            "price_difference_pct",
+            "price_position"
+        ]
+    ]
+)
+
+# Define minimum acceptable gross margin
+target_margin = 5
+
+# Calculate minimum selling price
+price_comparison["minimum_selling_price"] = (
+    price_comparison["purchase_cost"]
+    / (1 - target_margin / 100)
+)
+
+# Calculate maximum discount available
+price_comparison["maximum_discount"] = (
+    price_comparison["selling_price"]
+    - price_comparison["minimum_selling_price"]
+)
+
+print("\nDISCOUNT FLEXIBILITY ANALYSIS")
+
+print(
+    price_comparison[
+        [
+            "product_name",
+            "selling_price",
+            "minimum_selling_price",
+            "maximum_discount"
+        ]
+    ].round(2)
+)
+
+# Create pricing recommendations
+
+def pricing_recommendation(row):
+    if row["price_difference_pct"] > 2:
+        return "Review Pricing"
+    elif row["price_difference_pct"] > 0:
+        return "Monitor Pricing"
+    else:
+        return "Competitive"
+
+
+price_comparison["pricing_recommendation"] = (
+    price_comparison.apply(pricing_recommendation, axis=1)
+)
+
+print("\nPRICING RECOMMENDATIONS")
+
+print(
+    price_comparison[
+        [
+            "product_name",
+            "price_difference_pct",
+            "gross_margin",
+            "pricing_recommendation"
+        ]
+    ]
+)
