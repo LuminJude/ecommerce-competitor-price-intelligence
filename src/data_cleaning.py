@@ -1,156 +1,120 @@
 
 import pandas as pd
-
 from pathlib import Path
 
-# Create a sample dataset containing data-quality problems
-products = [
-    {"product_name": "Samsung Galaxy A55", "competitor": "Store A", "price": 650000, "currency": "NGN"},
-    {"product_name": "Samsung Galaxy A55", "competitor": "Store B", "price": 630000, "currency": "NGN"},
-    {"product_name": "Samsung Galaxy A55", "competitor": "Store B", "price": 630000, "currency": "NGN"},
-    {"product_name": "iPhone 13", "competitor": "Store A", "price": 850000, "currency": "NGN"},
-    {"product_name": "iPhone 13", "competitor": "Store B", "price": None, "currency": "NGN"},
-    {"product_name": "Redmi Note 13", "competitor": "Store A", "price": 320000, "currency": "NGN"},
-    {"product_name": " redmi note 13 ", "competitor": "Store B", "price": 310000, "currency": "NGN"},
-    {"product_name": "Tecno Camon 30", "competitor": "Store C", "price": -250000, "currency": "NGN"},
-    {"product_name": "Infinix Note 40", "competitor": None, "price": 280000, "currency": "NGN"},
-    {"product_name": "Samsung Galaxy A55", "competitor": "Store C", "price": "six hundred thousand", "currency": "NGN"}
-]
+# Establish the project directory
+BASE_DIR = Path(__file__).resolve().parent.parent
 
-# df = pd.DataFrame(products) ... old code
-
-# Preserve the original dataset
-raw_df = pd.DataFrame(products)
-
-# Create a working copy for cleaning
-df = raw_df.copy()
-
-print("RAW PRODUCT DATA")
-print(df)
+# Define input and output locations
+RAW_FILE = BASE_DIR / "data" / "raw" / "competitor_prices.csv"
+OUTPUT_DIR = BASE_DIR / "data" / "processed"
 
 
-print("\nDATASET INFORMATION")
-print(df.info())
-
-print("\nMISSING VALUES")
-print(df.isnull().sum())
-
-print("\nDUPLICATE RECORDS")
-print(df.duplicated().sum())
-
-print("\nPRODUCT NAMES")
-print(df["product_name"].unique())
-
-print("\nPRICE DATA TYPE")
-print(df["price"].dtype)
+# 1. Load original data
+def load_raw_data():
+    raw_df = pd.read_csv(RAW_FILE)
+    print("Raw data loaded successfully.")
+    return raw_df
 
 
-# 1. Remove completely duplicated records
-df = df.drop_duplicates()
+# 2. Clean the data
+def clean_data(raw_df):
+    df = raw_df.copy()
 
-# 2. Standardise product names
-df["product_name"] = (
-    df["product_name"]
-    .str.strip()
-    .str.title()
-)
+    # Remove exact duplicate records
+    df = df.drop_duplicates()
 
-# 3. Convert prices to numeric values
-df["price"] = pd.to_numeric(
-    df["price"],
-    errors="coerce"
-)
+    # Remove unnecessary spaces from product names
+    df["product_name"] = df["product_name"].str.strip()
 
-print("\nDATA AFTER INITIAL CLEANING")
-print(df)
+    # Correct known product-name variations
+    df["product_name"] = df["product_name"].replace({
+        "redmi note 13": "Redmi Note 13"
+    })
 
-print("\nUPDATED DATA TYPES")
-print(df.dtypes)
+    # Convert prices to numeric values
+    df["price"] = pd.to_numeric(
+        df["price"],
+        errors="coerce"
+    )
 
-print("\nUPDATED MISSING VALUES")
-print(df.isnull().sum())
-
-# Correct known product-name capitalisation
-df["product_name"] = df["product_name"].replace({
-    "Iphone 13": "iPhone 13"
-})
-
-# Identify records with missing or non-positive prices
-invalid_price = df["price"].isna() | (df["price"] <= 0)
-
-print("\nRECORDS WITH INVALID PRICES")
-print(df.loc[invalid_price])
-
-# Identify records without competitor names
-missing_competitor = df["competitor"].isna()
-
-print("\nRECORDS WITH MISSING COMPETITOR")
-print(df.loc[missing_competitor])
-
-# Identify records with valid prices and competitor names
-valid_records = df.loc[
-    df["price"].notna()
-    & (df["price"] > 0)
-    & df["competitor"].notna()
-]
-
-print("\nVALID PRODUCT RECORDS")
-print(valid_records)
+    return df
 
 
-# Create a dataset of rejected records
-rejected_records = df.loc[
-    ~(
+# 3. Separate valid and rejected records
+def validate_data(df):
+
+    valid_mask = (
         df["price"].notna()
         & (df["price"] > 0)
         & df["competitor"].notna()
     )
-].copy()
 
-# Explain why each record was rejected
-def explain_rejection(row):
-    reasons = []
+    valid_records = df.loc[valid_mask].copy()
+    rejected_records = df.loc[~valid_mask].copy()
 
-    if pd.isna(row["price"]):
-        reasons.append("Missing or invalid price")
+    # Explain why each record was rejected
+    def explain_rejection(row):
+        reasons = []
 
-    elif row["price"] <= 0:
-        reasons.append("Non-positive price")
+        if pd.isna(row["price"]):
+            reasons.append("Missing or invalid price")
+        elif row["price"] <= 0:
+            reasons.append("Non-positive price")
 
-    if pd.isna(row["competitor"]):
-        reasons.append("Missing competitor name")
+        if pd.isna(row["competitor"]):
+            reasons.append("Missing competitor name")
 
-    return "; ".join(reasons)
+        return "; ".join(reasons)
+
+    rejected_records["rejection_reason"] = (
+        rejected_records.apply(explain_rejection, axis=1)
+    )
+
+    return valid_records, rejected_records
 
 
-rejected_records["rejection_reason"] = rejected_records.apply(
-    explain_rejection,
-    axis=1
-)
+# 4. Save processed data
+def save_outputs(valid_records, rejected_records):
 
-print("\nREJECTED PRODUCT RECORDS")
-print(rejected_records)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-print("\nFINAL VALID RECORDS")
-print(valid_records)
+    valid_records.to_csv(
+        OUTPUT_DIR / "cleaned_products.csv",
+        index=False
+    )
 
-# Define the processed data directory
-output_dir = Path("data/processed")
+    rejected_records.to_csv(
+        OUTPUT_DIR / "rejected_products.csv",
+        index=False
+    )
 
-# Create the directory if it doesn't exist
-output_dir.mkdir(parents=True, exist_ok=True)
+    print("Processed files saved successfully.")
 
-# Save valid records
-valid_records.to_csv(
-    output_dir / "cleaned_products.csv",
-    index=False
-)
 
-# Save rejected records
-rejected_records.to_csv(
-    output_dir / "rejected_products.csv",
-    index=False
-)
+# 5. Run the complete pipeline
+def main():
 
-print("\nDATA EXPORT COMPLETE")
-print("Cleaned and rejected records saved successfully.")
+    raw_df = load_raw_data()
+
+    cleaned_df = clean_data(raw_df)
+
+    valid_records, rejected_records = validate_data(cleaned_df)
+
+    save_outputs(valid_records, rejected_records)
+
+    print("\nFINAL DATA QUALITY REPORT")
+    print("Original records:", len(raw_df))
+    print("Records after duplicate removal:", len(cleaned_df))
+    print("Valid records:", len(valid_records))
+    print("Rejected records:", len(rejected_records))
+
+    print("\nVALID RECORDS")
+    print(valid_records)
+
+    print("\nREJECTED RECORDS")
+    print(rejected_records)
+
+
+if __name__ == "__main__":
+    main()
