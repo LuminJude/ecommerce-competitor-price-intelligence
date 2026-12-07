@@ -1,0 +1,5 @@
+product_name,competitor,price,currency,rejection_reason
+iPhone 13,Store B,,NGN,Missing or invalid price
+Tecno Camon 30,Store C,-250000.0,NGN,Non-positive price
+Infinix Note 40,,280000.0,NGN,Missing competitor name
+Samsung Galaxy A55,Store C,,NGN,Missing or invalid price
