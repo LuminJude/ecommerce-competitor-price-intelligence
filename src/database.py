@@ -1,0 +1,193 @@
+import sqlite3
+from pathlib import Path
+
+import pandas as pd
+from datetime import datetime
+
+
+# Establish the project directory
+BASE_DIR = Path(__file__).resolve().parent
+
+# Define the database location
+DB_PATH = BASE_DIR.parent / "data" / "price_intelligence.db"
+
+
+# Function to create a connection to the SQLite database
+def create_connection():
+    connection = sqlite3.connect(DB_PATH)
+    print("Database connection successful.")
+    return connection
+
+
+# Function to create the competitor_prices table in the database
+def create_table(connection):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS competitor_prices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_name TEXT NOT NULL,
+            competitor TEXT NOT NULL,
+            price REAL NOT NULL,
+            currency TEXT NOT NULL,
+            captured_at TEXT NOT NULL
+        )
+    """)
+
+    connection.commit()
+
+    print("Competitor prices table created successfully.")
+
+
+
+# Function to inspect the structure of the competitor_prices table
+def inspect_table(connection):
+
+    cursor = connection.cursor()
+
+    cursor.execute("PRAGMA table_info(competitor_prices)")
+
+    columns = cursor.fetchall()
+
+    print("\nDATABASE TABLE STRUCTURE")
+
+    for column in columns:
+        print(column)
+
+# Function to insert records into the competitor_prices table
+def insert_records(connection):
+
+    # Load validated records
+    cleaned_file = BASE_DIR.parent / "data" / "processed" / "cleaned_products.csv"
+    df = pd.read_csv(cleaned_file)
+
+    # Generate the capture timestamp
+    captured_at = datetime.now().isoformat(timespec="seconds")
+
+    cursor = connection.cursor()
+
+    for _, row in df.iterrows():
+
+        cursor.execute("""
+            INSERT INTO competitor_prices
+            (product_name, competitor, price, currency, captured_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            row["product_name"],
+            row["competitor"],
+            row["price"],
+            row["currency"],
+            captured_at
+        ))
+
+    connection.commit()
+
+    print(f"{len(df)} records inserted successfully.")
+
+# Function to retrieve and display records from the competitor_prices table
+def retrieve_records(connection):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT * FROM competitor_prices
+    """)
+
+    records = cursor.fetchall()
+
+    print("\nSTORED COMPETITOR PRICES")
+
+    for record in records:
+        print(record)
+
+    print(f"\nTotal records in database: {len(records)}")
+
+# Function to query competitor prices for a specific product
+def query_product(connection, product_name):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT product_name, competitor, price, currency
+        FROM competitor_prices
+        WHERE product_name = ?
+    """, (product_name,))
+
+    records = cursor.fetchall()
+
+    print(f"\nPRICE COMPARISON: {product_name}")
+
+    for record in records:
+        print(record)
+
+    print(f"Total matching records: {len(records)}")
+
+# Function to find the cheapest competitor price for a specific product
+def find_cheapest_competitor(connection, product_name):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT product_name, competitor, price
+        FROM competitor_prices
+        WHERE product_name = ?
+        ORDER BY price ASC
+        LIMIT 1
+    """, (product_name,))
+
+    result = cursor.fetchone()
+
+    print(f"\nCHEAPEST COMPETITOR: {product_name}")
+
+    if result:
+        print("Product:", result[0])
+        print("Competitor:", result[1])
+        print("Price: ₦", result[2])
+    else:
+        print("No matching records found.")
+
+# Function to provide a summary of pricing for all products
+def pricing_summary(connection):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            product_name,
+            COUNT(*) AS number_of_competitors,
+            MIN(price) AS lowest_price,
+            MAX(price) AS highest_price,
+            AVG(price) AS average_price
+        FROM competitor_prices
+        GROUP BY product_name
+    """)
+
+    results = cursor.fetchall()
+
+    print("\nPRODUCT PRICING SUMMARY")
+
+    for row in results:
+        print(row)
+
+
+
+#Execution block
+if __name__ == "__main__":
+    connection = create_connection()
+
+    create_table(connection)
+
+    inspect_table(connection)
+
+    #insert_records(connection)
+
+    query_product(connection, "Samsung Galaxy A55")
+
+    find_cheapest_competitor(connection, "Samsung Galaxy A55")
+
+    pricing_summary(connection)
+
+    retrieve_records(connection)
+
+    connection.close()    
