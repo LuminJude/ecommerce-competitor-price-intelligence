@@ -56,11 +56,10 @@ def inspect_table(connection):
         print(column)
 
 # Function to insert records into the competitor_prices table
-def insert_records(connection):
+def insert_records(connection, csv_file):
 
-    # Load validated records
-    cleaned_file = BASE_DIR.parent / "data" / "processed" / "cleaned_products.csv"
-    df = pd.read_csv(cleaned_file)
+    # Load records
+    df = pd.read_csv(csv_file)
 
     # Generate the capture timestamp
     captured_at = datetime.now().isoformat(timespec="seconds")
@@ -123,6 +122,73 @@ def query_product(connection, product_name):
 
     print(f"Total matching records: {len(records)}")
 
+# Function to retrieve historical prices for a product
+def get_price_history(connection, product_name):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            product_name,
+            competitor,
+            price,
+            currency,
+            captured_at
+        FROM competitor_prices
+        WHERE product_name = ?
+        ORDER BY captured_at ASC
+    """, (product_name,))
+
+    records = cursor.fetchall()
+
+    print(f"\nPRICE HISTORY: {product_name}")
+
+    for record in records:
+        print(record)
+
+    print(f"Total historical records: {len(records)}")
+
+# Function to calculate historical price movements
+def get_price_changes(connection, product_name):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            product_name,
+            competitor,
+            price,
+            previous_price,
+            price - previous_price AS price_change,
+
+ROUND(
+    ((price - previous_price) / previous_price) * 100,
+    2
+) AS percentage_change
+        FROM (
+            SELECT
+                product_name,
+                competitor,
+                price,
+                captured_at,
+                id,
+                LAG(price) OVER (
+                    PARTITION BY product_name, competitor
+                    ORDER BY captured_at, id
+                ) AS previous_price
+            FROM competitor_prices
+            WHERE product_name = ?
+        )
+        ORDER BY competitor, captured_at, id
+    """, (product_name,))
+
+    records = cursor.fetchall()
+
+    print(f"\nPRICE MOVEMENTS: {product_name}")
+
+    for record in records:
+        print(record)
+
 # Function to find the cheapest competitor price for a specific product
 def find_cheapest_competitor(connection, product_name):
 
@@ -171,12 +237,45 @@ def pricing_summary(connection):
         print(row)
 
 
+# Function to retrieve the latest price for each competitor
+def get_latest_prices(connection, product_name):
+
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            product_name,
+            competitor,
+            price,
+            currency,
+            captured_at
+        FROM competitor_prices AS current
+        WHERE product_name = ?
+        AND captured_at = (
+            SELECT MAX(previous.captured_at)
+            FROM competitor_prices AS previous
+            WHERE previous.product_name = current.product_name
+            AND previous.competitor = current.competitor
+        )
+        ORDER BY price ASC
+    """, (product_name,))
+
+    records = cursor.fetchall()
+
+    print(f"\nLATEST COMPETITOR PRICES: {product_name}")
+
+    for record in records:
+        print(record)
 
 #Execution block
 if __name__ == "__main__":
     connection = create_connection()
 
     create_table(connection)
+
+    second_batch = BASE_DIR.parent / "data" / "raw" / "competitor_prices_day7.csv"
+
+    #insert_records(connection, second_batch)
 
     inspect_table(connection)
 
@@ -189,5 +288,11 @@ if __name__ == "__main__":
     pricing_summary(connection)
 
     retrieve_records(connection)
+
+    get_price_history(connection, "Samsung Galaxy A55")
+
+    get_price_changes(connection, "Samsung Galaxy A55")
+
+    get_latest_prices(connection, "Samsung Galaxy A55")
 
     connection.close()    
