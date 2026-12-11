@@ -95,14 +95,13 @@ def inspect_table(connection):
 #     connection.commit()
 
 #     print(f"{len(df)} records inserted successfully.")
+
+
 def insert_records(connection, records, source_file):
 
     if records.empty:
         print("No valid records to insert.")
         return
-
-    # Include microseconds so sequential batches get distinct timestamps.
-    captured_at = datetime.now().isoformat(timespec="microseconds")
 
     cursor = connection.cursor()
 
@@ -111,22 +110,55 @@ def insert_records(connection, records, source_file):
 
     for _, row in records.iterrows():
 
-        # Check whether this exact record from this CSV was imported before.
-        cursor.execute("""
-            SELECT id
-            FROM competitor_prices
-            WHERE product_name = ?
-            AND competitor = ?
-            AND price = ?
-            AND currency = ?
-            AND source_file = ?
-        """, (
-            row["product_name"],
-            row["competitor"],
-            row["price"],
-            row["currency"],
-            source_file
-        ))
+        has_timestamp = (
+            "captured_at" in records.columns
+            and pd.notna(row.get("captured_at"))
+        )
+
+        if has_timestamp:
+            captured_at = row["captured_at"]
+        else:
+            captured_at = datetime.now().isoformat(
+                timespec="microseconds"
+            )
+
+        if has_timestamp:
+
+            cursor.execute("""
+                SELECT id
+                FROM competitor_prices
+                WHERE product_name = ?
+                AND competitor = ?
+                AND price = ?
+                AND currency = ?
+                AND captured_at = ?
+                AND source_file = ?
+            """, (
+                row["product_name"],
+                row["competitor"],
+                row["price"],
+                row["currency"],
+                captured_at,
+                source_file
+            ))
+
+        else:
+
+            cursor.execute("""
+                SELECT id
+                FROM competitor_prices
+                WHERE product_name = ?
+                AND competitor = ?
+                AND price = ?
+                AND currency = ?
+                AND source_file = ?
+            """, (
+                row["product_name"],
+                row["competitor"],
+                row["price"],
+                row["currency"],
+                source_file
+            ))
 
         if cursor.fetchone():
             skipped += 1
@@ -134,7 +166,14 @@ def insert_records(connection, records, source_file):
 
         cursor.execute("""
             INSERT INTO competitor_prices
-            (product_name, competitor, price, currency, captured_at, source_file)
+            (
+                product_name,
+                competitor,
+                price,
+                currency,
+                captured_at,
+                source_file
+            )
             VALUES (?, ?, ?, ?, ?, ?)
         """, (
             row["product_name"],
@@ -151,6 +190,7 @@ def insert_records(connection, records, source_file):
 
     print(f"Records inserted: {inserted}")
     print(f"Duplicate records skipped: {skipped}")
+
 
 # Function to retrieve and display records from the competitor_prices table
 def retrieve_records(connection):
@@ -217,6 +257,7 @@ def get_price_history(connection, product_name):
     print(f"Total historical records: {len(records)}")
 
 # Function to calculate historical price movements
+
 def get_price_changes(connection, product_name):
 
     cursor = connection.cursor()
@@ -225,29 +266,30 @@ def get_price_changes(connection, product_name):
         SELECT
             product_name,
             competitor,
+            currency,
             price,
             previous_price,
             price - previous_price AS price_change,
-
-ROUND(
-    ((price - previous_price) / previous_price) * 100,
-    2
-) AS percentage_change
+            ROUND(
+                ((price - previous_price) / previous_price) * 100,
+                2
+            ) AS percentage_change
         FROM (
             SELECT
                 product_name,
                 competitor,
+                currency,
                 price,
                 captured_at,
                 id,
                 LAG(price) OVER (
-                    PARTITION BY product_name, competitor
+                    PARTITION BY product_name, competitor, currency
                     ORDER BY captured_at, id
                 ) AS previous_price
             FROM competitor_prices
             WHERE product_name = ?
         )
-        ORDER BY competitor, captured_at, id
+        ORDER BY competitor, currency, captured_at, id
     """, (product_name,))
 
     records = cursor.fetchall()
@@ -258,17 +300,17 @@ ROUND(
         print(record)
 
 # Function to find the cheapest competitor price for a specific product
-def find_cheapest_competitor(connection, product_name):
+def find_cheapest_competitor(connection, product_name, currency="NGN"):
 
     cursor = connection.cursor()
 
     cursor.execute("""
-        SELECT product_name, competitor, price
+        SELECT product_name, competitor, price, currency
         FROM competitor_prices
-        WHERE product_name = ?
+        WHERE product_name = ? AND currency = ?
         ORDER BY price ASC
         LIMIT 1
-    """, (product_name,))
+    """, (product_name, currency))
 
     result = cursor.fetchone()
 
@@ -277,7 +319,7 @@ def find_cheapest_competitor(connection, product_name):
     if result:
         print("Product:", result[0])
         print("Competitor:", result[1])
-        print("Price: ₦", result[2])
+        print("Price:", result[2], result[3])
     else:
         print("No matching records found.")
 
@@ -289,12 +331,13 @@ def pricing_summary(connection):
     cursor.execute("""
         SELECT
             product_name,
+            currency,
             COUNT(*) AS number_of_competitors,
             MIN(price) AS lowest_price,
             MAX(price) AS highest_price,
             AVG(price) AS average_price
         FROM competitor_prices
-        GROUP BY product_name
+        GROUP BY product_name, currency
     """)
 
     results = cursor.fetchall()
@@ -306,7 +349,7 @@ def pricing_summary(connection):
 
 
 # Function to retrieve the latest price for each competitor
-def get_latest_prices(connection, product_name):
+def get_latest_prices(connection, product_name, currency="NGN"):
 
     cursor = connection.cursor()
 
@@ -318,15 +361,16 @@ def get_latest_prices(connection, product_name):
             currency,
             captured_at
         FROM competitor_prices AS current
-        WHERE product_name = ?
+        WHERE product_name = ? AND currency = ?
         AND captured_at = (
             SELECT MAX(previous.captured_at)
             FROM competitor_prices AS previous
             WHERE previous.product_name = current.product_name
             AND previous.competitor = current.competitor
+            AND previous.currency = current.currency
         )
         ORDER BY price ASC
-    """, (product_name,))
+    """, (product_name, currency))
 
     records = cursor.fetchall()
 
@@ -334,6 +378,33 @@ def get_latest_prices(connection, product_name):
 
     for record in records:
         print(record)
+
+
+# Function to retrieve and display scraped prices from the database
+def get_scraped_prices(connection):
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            product_name,
+            competitor,
+            price,
+            currency,
+            captured_at,
+            source_file
+        FROM competitor_prices
+        WHERE source_file = 'web_scraper_test'
+        ORDER BY captured_at DESC
+    """)
+
+    records = cursor.fetchall()
+
+    print("\nSCRAPED PRODUCTS IN DATABASE")
+
+    for record in records:
+        print(record)
+
+    print("\nTotal scraped records:", len(records))
 
 #Execution block
 if __name__ == "__main__":

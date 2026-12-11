@@ -10,10 +10,13 @@ from database import (
     create_connection,
     create_table,
     insert_records,
-    get_latest_prices
+    get_latest_prices,
+    get_scraped_prices
 )
 
 import pandas as pd
+
+from web_scraper import scrape_multiple_pages
 
 def run_pricing_analysis():
     # 1. Create sample competitor product data
@@ -237,20 +240,65 @@ def run_pricing_analysis():
         ]
     )
 
-# INTEGRATED DATA PIPELINE
+# WEB SCRAPING PIPELINE
+def run_web_scraping(connection):
+
+    print("\nSTARTING WEB SCRAPING")
+
+    pages = [
+        {
+            "url": "https://webscraper.io/test-sites/e-commerce/static/computers/laptops",
+            "competitor": "WebScraper Test Store"
+        },
+        {
+            "url": "https://webscraper.io/test-sites/e-commerce/static/computers/tablets",
+            "competitor": "WebScraper Test Store"
+        }
+    ]
+
+    scraped_df = scrape_multiple_pages(pages)
+
+    print("\nSCRAPING SUMMARY")
+    print("Total products collected:", len(scraped_df))
+
+    print("\nSCRAPED PRODUCT DATA")
+    print(scraped_df.head())
+
+    if not scraped_df.empty:
+
+        insert_records(
+            connection,
+            scraped_df,
+            "web_scraper_test"
+        )
+
+        get_scraped_prices(connection)
+
+    else:
+        print("No products collected.")
+
+    return scraped_df
+
+# FULL INTEGRATED DATA PIPELINE
 def run_pipeline():
 
-    print("\nSTARTING DATA PIPELINE")
-
-    files_to_process = [
-        "competitor_prices.csv",
-        "competitor_prices_day7.csv"
-    ]
+    print("\nSTARTING FULL DATA PIPELINE")
 
     connection = create_connection()
 
+    if connection is None:
+        print("Unable to establish database connection.")
+        return
+
     try:
+
         create_table(connection)
+
+        # PROCESS EXISTING CSV DATA
+        files_to_process = [
+            "competitor_prices.csv",
+            "competitor_prices_day7.csv"
+        ]
 
         for filename in files_to_process:
 
@@ -274,12 +322,24 @@ def run_pipeline():
             print("Valid records:", len(valid_records))
             print("Rejected records:", len(rejected_records))
 
-        print("\nLATEST COMPETITOR PRICES")
-        get_latest_prices(connection, "Samsung Galaxy A55")
+        # PROCESS WEB-SCRAPED DATA
+        run_web_scraping(connection)
+
+        # DISPLAY LATEST NGN COMPETITOR PRICES
+        print("\nLATEST NIGERIAN COMPETITOR PRICES")
+
+        get_latest_prices(
+            connection,
+            "Samsung Galaxy A55",
+            currency="NGN"
+        )
 
     finally:
+
         connection.close()
+
         print("\nDatabase connection closed.")
+
 
 if __name__ == "__main__":
     run_pipeline()
