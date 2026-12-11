@@ -31,9 +31,21 @@ def create_table(connection):
             competitor TEXT NOT NULL,
             price REAL NOT NULL,
             currency TEXT NOT NULL,
-            captured_at TEXT NOT NULL
+            captured_at TEXT NOT NULL,
+            source_file TEXT NOT NULL DEFAULT 'legacy'
         )
     """)
+
+    # Check whether source_file already exists.
+    cursor.execute("PRAGMA table_info(competitor_prices)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    # Add it to an existing database if necessary.
+    if "source_file" not in columns:
+        cursor.execute("""
+            ALTER TABLE competitor_prices
+            ADD COLUMN source_file TEXT NOT NULL DEFAULT 'legacy'
+        """)
 
     connection.commit()
 
@@ -56,33 +68,89 @@ def inspect_table(connection):
         print(column)
 
 # Function to insert records into the competitor_prices table
-def insert_records(connection, csv_file):
+# def insert_records(connection, csv_file):
 
-    # Load records
-    df = pd.read_csv(csv_file)
+#     # Load records
+#     df = pd.read_csv(csv_file)
 
-    # Generate the capture timestamp
-    captured_at = datetime.now().isoformat(timespec="seconds")
+#     # Generate the capture timestamp
+#     captured_at = datetime.now().isoformat(timespec="seconds")
+
+#     cursor = connection.cursor()
+
+#     for _, row in df.iterrows():
+
+#         cursor.execute("""
+#             INSERT INTO competitor_prices
+#             (product_name, competitor, price, currency, captured_at)
+#             VALUES (?, ?, ?, ?, ?)
+#         """, (
+#             row["product_name"],
+#             row["competitor"],
+#             row["price"],
+#             row["currency"],
+#             captured_at
+#         ))
+
+#     connection.commit()
+
+#     print(f"{len(df)} records inserted successfully.")
+def insert_records(connection, records, source_file):
+
+    if records.empty:
+        print("No valid records to insert.")
+        return
+
+    # Include microseconds so sequential batches get distinct timestamps.
+    captured_at = datetime.now().isoformat(timespec="microseconds")
 
     cursor = connection.cursor()
 
-    for _, row in df.iterrows():
+    inserted = 0
+    skipped = 0
 
+    for _, row in records.iterrows():
+
+        # Check whether this exact record from this CSV was imported before.
         cursor.execute("""
-            INSERT INTO competitor_prices
-            (product_name, competitor, price, currency, captured_at)
-            VALUES (?, ?, ?, ?, ?)
+            SELECT id
+            FROM competitor_prices
+            WHERE product_name = ?
+            AND competitor = ?
+            AND price = ?
+            AND currency = ?
+            AND source_file = ?
         """, (
             row["product_name"],
             row["competitor"],
             row["price"],
             row["currency"],
-            captured_at
+            source_file
         ))
+
+        if cursor.fetchone():
+            skipped += 1
+            continue
+
+        cursor.execute("""
+            INSERT INTO competitor_prices
+            (product_name, competitor, price, currency, captured_at, source_file)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            row["product_name"],
+            row["competitor"],
+            row["price"],
+            row["currency"],
+            captured_at,
+            source_file
+        ))
+
+        inserted += 1
 
     connection.commit()
 
-    print(f"{len(df)} records inserted successfully.")
+    print(f"Records inserted: {inserted}")
+    print(f"Duplicate records skipped: {skipped}")
 
 # Function to retrieve and display records from the competitor_prices table
 def retrieve_records(connection):

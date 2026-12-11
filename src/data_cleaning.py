@@ -11,11 +11,14 @@ OUTPUT_DIR = BASE_DIR / "data" / "processed"
 
 
 # 1. Load original data
-def load_raw_data():
-    raw_df = pd.read_csv(RAW_FILE)
-    print("Raw data loaded successfully.")
+# def load_raw_data():
+#     raw_df = pd.read_csv(RAW_FILE)
+#     print("Raw data loaded successfully.")
+#     return raw_df
+def load_raw_data(file_path=RAW_FILE):
+    raw_df = pd.read_csv(file_path)
+    print(f"Raw data loaded successfully: {file_path.name}")
     return raw_df
-
 
 # 2. Clean the data
 def clean_data(raw_df):
